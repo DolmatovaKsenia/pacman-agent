@@ -1,10 +1,4 @@
 # YAMO GROUP -> BARBOSA, DOLMATOVA, MARTINEZ
-# ---------------
-# Licensing Information: Please do not distribute or publish solutions to this
-# project. You are free to use and extend these projects for educational
-# purposes. The Pacman AI projects were developed at UC Berkeley, primarily by
-# John DeNero (denero@cs.berkeley.edu) and Dan Klein (klein@cs.berkeley.edu).
-# For more info, see http://inst.eecs.berkeley.edu/~cs188/sp09/pacman.html
 
 import heapq
 import math
@@ -19,11 +13,13 @@ from contest.capture_agents import CaptureAgent
 from contest.game import Directions, Configuration, Actions
 from contest.util import nearest_point
 
+CAP_ALWAYS = 0
+OPEN_RACE_FOOD = 40
+CAP_EXIT_W = 40
+CAP_ROUTE = 0
 
-# Enemy tracking: HMM belief per opponent from noisy distances and sightings.
 TRACK_SONAR = 6
 TRACK_SIGHT = 5
-
 
 class EnemyTracker(object):
 
@@ -92,7 +88,7 @@ class EnemyTracker(object):
         return [p * inv for p in new]
 
     def update(self, agent, obs):
-        """Observation of `agent`, just before it moves."""
+
         turn = obs.data.timeleft
         if self.last_turn == turn:
             return
@@ -155,16 +151,14 @@ class EnemyTracker(object):
         return self.cells[max(range(self.V), key=b.__getitem__)]
 
     def fill(self, obs):
-        """Place every hidden enemy at its most likely cell."""
+
         for o in self.opps:
             st = obs.data.agent_states[o]
             if st.configuration is None:
                 st.configuration = Configuration(self.estimate(o), Directions.STOP)
         return obs
 
-
 TRACKERS = {}
-
 
 def get_tracker(agent, game_state):
     key = (id(agent.team_key), agent.red)
@@ -174,8 +168,6 @@ def get_tracker(agent, game_state):
         TRACKERS[key] = tr
     return tr
 
-
-# Team plans: which agent classes to use for each strategy.
 PLAN = 'adaptive'
 PLANS = {
     'apex':         ('RoleAttacker', 'RoleGuard', {}),
@@ -185,7 +177,6 @@ PLANS = {
     'adaptive':     ('AdaptiveRusher', 'AdaptiveKeeper', {}),
 }
 PLAN_DEFAULTS = {'ROLES_AFTER': 15}
-
 
 def create_team(first_index, second_index, is_red,
                 first=None, second=None, num_training=0, plan=None):
@@ -203,14 +194,11 @@ def create_team(first_index, second_index, is_red,
         a.team_key = key
     return team
 
-
 STEPS = {(0, 1): Directions.NORTH, (0, -1): Directions.SOUTH,
          (1, 0): Directions.EAST, (-1, 0): Directions.WEST}
 INF = float('inf')
 MOVE_TIME_BUDGET = 0.8
 
-
-# PDDL-style description of the attack problem solved by plan_astar.
 PACMAN_DOMAIN = """\
 (define (domain pacman-strategy)
   (:requirements :strips :typing :action-costs)
@@ -255,7 +243,6 @@ PACMAN_DOMAIN = """\
     :effect (and (not (at ?from)) (at ?h) (banked) (increase (total-cost) (dist ?from ?h)))))
 """
 
-
 class Action:
     __slots__ = ('name', 'args', 'pre', 'add', 'delete', 'cost')
 
@@ -267,9 +254,8 @@ class Action:
     def __repr__(self):
         return f'({self.name} {" ".join(map(str, self.args))})'
 
-
 def plan_astar(init, goal, actions, heuristic=lambda s: 0, max_expansions=20000, deadline=None):
-    """Cheapest action sequence from `init` to a state containing all `goal` facts, or None."""
+
     init, goal = frozenset(init), frozenset(goal)
     counter = itertools.count()
     frontier = [(heuristic(init), next(counter), 0, init, ())]
@@ -293,8 +279,6 @@ def plan_astar(init, goal, actions, heuristic=lambda s: 0, max_expansions=20000,
                     heapq.heappush(frontier, (ng + heuristic(nxt), next(counter), ng, nxt, plan + (a,)))
     return None
 
-
-# Shared logic: tracking, defence, tactical search and path helpers.
 class PlannerAgentBase(CaptureAgent):
     DEAD_END_SAFETY = False
     BIG_MAP_FOOD = 40
@@ -397,7 +381,7 @@ class PlannerAgentBase(CaptureAgent):
         return not self.big_map and st[1] >= self.ROLES_AFTER
 
     def lane_food(self, game_state, food):
-        """Food of my lane while the teammate is also on their side, else all of it."""
+
         if not self.LANES:
             return food
         mate = [i for i in self.team if i != self.index][0]
@@ -407,9 +391,9 @@ class PlannerAgentBase(CaptureAgent):
         return lane or food
 
     def capsule_threat(self, game_state):
-        """(invader, capsule) for the invader closest to one of our capsules, within CAP_GUARD, or None."""
+
         caps = self.get_capsules_you_are_defending(game_state)
-        if not caps or not self.roles_on(game_state):
+        if not caps or not (CAP_ALWAYS or self.roles_on(game_state)):
             return None
         best = None
         for p, e in self.enemy_states(game_state):
@@ -421,7 +405,7 @@ class PlannerAgentBase(CaptureAgent):
         return best and best[1:]
 
     def capsule_lost(self, game_state):
-        """Our capsule is eaten (our ghosts scared) or an invader will get it before any of us."""
+
         if not self.roles_on(game_state):
             return False
         for i in self.team:
@@ -441,7 +425,7 @@ class PlannerAgentBase(CaptureAgent):
         return True
 
     def guard_capsule(self, game_state):
-        """Keep the ghost that arrives first between an invader and our capsule."""
+
         t = self.capsule_threat(game_state)
         if t is None:
             return None
@@ -476,9 +460,8 @@ class PlannerAgentBase(CaptureAgent):
         self.cap_guards = getattr(self, 'cap_guards', 0) + 1
         return best
 
-
     def team_mode(self, game_state):
-        """attack (losing or tied) / balanced (winning) / lock (winning clearly or near the end)."""
+
         lead = self.get_score(game_state)
         if lead <= 0 and game_state.data.timeleft // 4 <= self.DECOY_MOVES:
             return 'decoy'
@@ -492,9 +475,8 @@ class PlannerAgentBase(CaptureAgent):
             return 'lock'
         return 'balanced'
 
-
     def decoy_index(self, game_state):
-        """Which agent is the decoy: the one closest to the enemy defenders, fixed for the plan."""
+
         key = tuple(self.team)
         timeleft = game_state.data.timeleft
         stored = self.decoy_roles.get(key)
@@ -518,7 +500,7 @@ class PlannerAgentBase(CaptureAgent):
         return self.attack(game_state, needed)
 
     def act_as_decoy(self, game_state):
-        """Show up next to the enemy defenders so they chase us, without getting eaten."""
+
         self.decoy_now = True
         me = game_state.get_agent_state(self.index)
         my_pos = self.cell(me.get_position())
@@ -574,7 +556,7 @@ class PlannerAgentBase(CaptureAgent):
         return min(game_state.get_legal_actions(self.index), key=score)
 
     def defend(self, game_state, lock=False):
-        """Guard one step behind the border and chase invaders; in LOCK mode mark one enemy each."""
+
         me = game_state.get_agent_state(self.index)
         my_pos = self.cell(me.get_position())
         enemies = self.enemy_states(game_state)
@@ -645,7 +627,7 @@ class PlannerAgentBase(CaptureAgent):
     CONTAIN_DIST = 3
 
     def invader_region(self, inv, ghosts):
-        """Score of the region the invader reaches before our ghosts (huge if it touches its side)."""
+
         food = set(self.get_food_you_are_defending(self.cur_state).as_list())
         caps = set(self.get_capsules_you_are_defending(self.cur_state))
         seen = {inv: 0}
@@ -654,7 +636,7 @@ class PlannerAgentBase(CaptureAgent):
         while frontier:
             c = frontier.popleft()
             d = seen[c]
-            score += 1 + (3 if c in food else 0) + (40 if c in caps else 0)
+            score += 1 + (3 if c in food else 0) + (CAP_EXIT_W if c in caps else 0)
             if not self.on_my_side(c):
                 score += 500
                 continue
@@ -665,7 +647,7 @@ class PlannerAgentBase(CaptureAgent):
         return score
 
     def contain(self, game_state, my_pos, inv, mate):
-        """Move that leaves the invader the smallest region, cutting it off from its side."""
+
         self.cur_state = game_state
         others = [mate] if mate is not None else []
         best, best_v = None, None
@@ -684,7 +666,7 @@ class PlannerAgentBase(CaptureAgent):
     TRAP_CARRY = 1
 
     def trap_target(self, game_state):
-        """The invader both our ghosts should corner now, or None."""
+
         enemies = self.enemy_states(game_state)
         invaders = [(p, e) for p, e in enemies if e.is_pacman and e.num_carrying >= self.TRAP_CARRY]
         if not invaders:
@@ -704,7 +686,7 @@ class PlannerAgentBase(CaptureAgent):
         return best and best[1]
 
     def trap(self, game_state, inv):
-        """Both ghosts choose their next cells together to corner the invader."""
+
         self.cur_state = game_state
         mate = [i for i in self.team if i != self.index][0]
         my_pos = self.cell(game_state.get_agent_state(self.index).get_position())
@@ -729,7 +711,7 @@ class PlannerAgentBase(CaptureAgent):
         return best
 
     def mate_chaser(self, game_state):
-        """(position) of the teammate if it is a ghost able to chase (at home, not scared), else None."""
+
         for i in self.team:
             if i != self.index:
                 st = game_state.get_agent_state(i)
@@ -738,7 +720,7 @@ class PlannerAgentBase(CaptureAgent):
         return None
 
     def pincer(self, game_state, my_pos, targets, mate):
-        """If the teammate already chases the invader, come from the other side."""
+
         if mate is None:
             return None
         inv = min(targets, key=lambda p: self.dist(my_pos, p))
@@ -761,7 +743,7 @@ class PlannerAgentBase(CaptureAgent):
         return action
 
     def lure(self, game_state, my_pos, enemies):
-        """Step back to let a ghost camping at the border cross, then catch it."""
+
         key = tuple(self.team)
         timeleft = game_state.data.timeleft
         st = self.lure_state.get(key)
@@ -823,7 +805,7 @@ class PlannerAgentBase(CaptureAgent):
         return None
 
     def marked_enemy(self, game_state, enemies, lock):
-        """The enemy to watch: the closest threat, or (LOCK) one enemy per agent."""
+
         if not lock or len(enemies) < 2:
             me_pos = self.cell(game_state.get_agent_state(self.index).get_position())
             return min(enemies, key=lambda pe: (0, self.dist(me_pos, pe[0])) if pe[1].is_pacman
@@ -883,7 +865,7 @@ class PlannerAgentBase(CaptureAgent):
         return action
 
     def scared_filter(self, game_state, action):
-        """While scared on our side, never step on or next to a seen invader."""
+
         me = game_state.get_agent_state(self.index)
         if me.is_pacman or me.scared_timer <= 0:
             return action
@@ -913,7 +895,7 @@ class PlannerAgentBase(CaptureAgent):
         return max(safe, key=lambda a: (gap(a) >= 3, -abs(gap(a) - 3), a != Directions.STOP))
 
     def power_filter(self, game_state, action):
-        """While their ghosts are scared, collect remote food we can still bring home."""
+
         me = game_state.get_agent_state(self.index)
         if not me.is_pacman or not self.big_map:
             return action
@@ -955,7 +937,7 @@ class PlannerAgentBase(CaptureAgent):
     blitz_state = {}
 
     def blitz(self, game_state):
-        """Current phase of the team plan: 'setup', 'blitz', 'post' or None."""
+
         if not self.big_map:
             return None
         key, tl = tuple(self.team), game_state.data.timeleft
@@ -981,7 +963,7 @@ class PlannerAgentBase(CaptureAgent):
         return st['phase']
 
     def blitz_action(self, game_state):
-        """BLITZ phase move for either agent (also a ghost still at home)."""
+
         me = game_state.get_agent_state(self.index)
         my_pos = self.cell(me.get_position())
         enemies = [game_state.get_agent_state(i) for i in self.get_opponents(game_state)]
@@ -1014,7 +996,7 @@ class PlannerAgentBase(CaptureAgent):
         return self.power_step(game_state, my_pos, {target}, avoid)
 
     def power_step(self, game_state, start, targets, blocked):
-        """Legal first move of a shortest path from start to any target avoiding `blocked`, or None."""
+
         if not targets:
             return None
         action, _ = self.bfs(start, targets, frozenset(blocked) - set(targets))
@@ -1022,11 +1004,10 @@ class PlannerAgentBase(CaptureAgent):
             return None
         return action
 
-
     ESCAPE_MARGIN = 1
 
     def ghost_eta(self, game_state):
-        """Move at which an enemy ghost can be on each enemy-side cell (a scared one counts from when its scare ends)."""
+
         ghosts = [(self.cell(e.get_position()), e.scared_timer) for e in
                   (game_state.get_agent_state(i) for i in self.get_opponents(game_state))
                   if e.get_position() is not None and not e.is_pacman]
@@ -1035,7 +1016,7 @@ class PlannerAgentBase(CaptureAgent):
         return {c: min(max(self.dist(g, c), s) for g, s in ghosts) for c in self.enemy_cells}
 
     def pocket_ok(self, my_pos, cell, eta):
-        """False if `cell` is in a dead end whose exit a ghost reaches before we get in and back out."""
+
         exit_cell = self.dead_exit.get(cell)
         if exit_cell is None or self.on_my_side(cell):
             return True
@@ -1046,7 +1027,7 @@ class PlannerAgentBase(CaptureAgent):
         return self.on_my_side(c) or t + self.ESCAPE_MARGIN < eta.get(c, INF)
 
     def timed_reach(self, start, eta, t0=0):
-        """Earliest arrival time at every cell reachable without a ghost getting there first."""
+
         times = {start: t0}
         frontier = deque([start])
         while frontier:
@@ -1059,7 +1040,7 @@ class PlannerAgentBase(CaptureAgent):
         return times
 
     def timed_astar(self, start, t0, eta, goals, h):
-        """Timed A*: path length to `goals` avoiding cells a ghost reaches first, or None."""
+
         if not self.cell_ok(start, t0, eta):
             return None
         frontier = [(h(start), 0, start)]
@@ -1078,7 +1059,7 @@ class PlannerAgentBase(CaptureAgent):
         return None
 
     def can_escape(self, cell, t0, eta, capsules=()):
-        """After being on `cell` at move t0, can we still get home (or to a capsule) before any ghost?"""
+
         if not eta or self.on_my_side(cell):
             return True
         goals = self.home_set | set(capsules)
@@ -1088,9 +1069,8 @@ class PlannerAgentBase(CaptureAgent):
             h = self.home_dist.__getitem__
         return self.timed_astar(cell, t0, eta, goals, h) is not None
 
-
     def loop_brain(self, game_state, action):
-        """Detect short position cycles and break them for a few turns."""
+
         if not hasattr(self, 'memory'):
             self.memory, self.break_turns, self.banned = deque(maxlen=12), 0, set()
         me = game_state.get_agent_state(self.index)
@@ -1131,7 +1111,6 @@ class PlannerAgentBase(CaptureAgent):
     def deadline(self):
         return self.turn_start + MOVE_TIME_BUDGET * 0.6
 
-
     def on_my_side(self, cell):
         return cell[0] < self.mid if self.red else cell[0] >= self.mid
 
@@ -1158,7 +1137,7 @@ class PlannerAgentBase(CaptureAgent):
         return result
 
     def analyse_dead_ends(self):
-        """Dead ends: cells removed by repeatedly pruning cells with one open neighbour."""
+
         cells = [(x, y) for x in range(self.walls.width) for y in range(self.walls.height) if not self.walls[x][y]]
         degree = {c: len(self.neighbours(c)) for c in cells}
         removed = set()
@@ -1186,7 +1165,7 @@ class PlannerAgentBase(CaptureAgent):
                 frontier.extend((n, d + 1) for n in self.neighbours(c) if n in removed and n not in self.dead_exit)
 
     def danger_zone(self, ghosts, my_pos=None):
-        """Enemy-side cells where an active ghost can catch us next turn."""
+
         if self.risk_turns > 0:
             return {g for g in ghosts if not self.on_my_side(g)}
         zone = {c for g in ghosts for c in [g] + self.neighbours(g) if not self.on_my_side(c)}
@@ -1204,7 +1183,7 @@ class PlannerAgentBase(CaptureAgent):
         return zone
 
     def check_loop(self, game_state, my_pos, active):
-        """Change tactics when the attacker is stuck in front of a ghost."""
+
         food_left = len(self.get_food(game_state).as_list())
         self.history.append((my_pos, food_left))
         if self.risk_turns > 0:
@@ -1231,7 +1210,6 @@ class PlannerAgentBase(CaptureAgent):
                                      key=lambda b: (min(self.dist(b, g) for g in ghosts), -self.dist(my_pos, b)))
             self.detour_turns = self.DETOUR_TURNS
 
-
     TACTIC = 'alphabeta'
     CONTACT = 5
     TACTIC_BUDGET = 0.04
@@ -1246,7 +1224,7 @@ class PlannerAgentBase(CaptureAgent):
         pass
 
     def tactical(self, game_state, action):
-        """Check `action` with adversarial search when an enemy is in close contact."""
+
         me = game_state.get_agent_state(self.index)
         my_pos = self.cell(me.get_position())
         if self.guarding or getattr(self, 'decoy_now', False):
@@ -1291,7 +1269,7 @@ class PlannerAgentBase(CaptureAgent):
         return self.tactical_filter(game_state, action, values)
 
     def tactical_filter(self, game_state, action, values):
-        """Veto planned moves that the short adversarial search shows are losing."""
+
         if not values:
             return action
         legal = game_state.get_legal_actions(self.index)
@@ -1312,7 +1290,6 @@ class PlannerAgentBase(CaptureAgent):
             self.improves = getattr(self, 'improves', 0) + 1
             return best
         return action
-
 
     def sim_moves(self, pos):
         return [pos] + self.neighbours(pos)
@@ -1355,7 +1332,7 @@ class PlannerAgentBase(CaptureAgent):
         return (mp, op, mc, oc, ef, of, ec, oca, ms, os_, gain, dead)
 
     def tactical_value(self, s):
-        """Evaluation function Eval(s): how good the simulated state is for us."""
+
         mp, op, mc, oc, ef, of, ec, oca, ms, os_, gain, dead = s
         t = self.tac
         if dead == 1:
@@ -1380,9 +1357,8 @@ class PlannerAgentBase(CaptureAgent):
                 v -= 80
         return v
 
-
     def alphabeta_root_values(self, root, deadline):
-        """Minimax value of every root move (us = MAX, the enemy = MIN), deepening until the deadline."""
+
         moves = self.sim_moves(root[0])
         values, depth = {}, 2
         while depth <= 20:
@@ -1423,7 +1399,6 @@ class PlannerAgentBase(CaptureAgent):
         if a == b:
             return Directions.STOP
         return STEPS[(b[0] - a[0], b[1] - a[1])]
-
 
     def mcts(self, root_state, deadline):
         root = dict(s=root_state, mine=True, n=0, w=0.0, children={}, parent=None,
@@ -1470,9 +1445,8 @@ class PlannerAgentBase(CaptureAgent):
     def legal(self, game_state, action):
         return action is not None and action in game_state.get_legal_actions(self.index)
 
-
     def bfs_distances(self, start, blocked=frozenset()):
-        """Maze distance from start to every reachable cell, never entering `blocked`."""
+
         dist = {start: 0}
         frontier = deque([start])
         while frontier:
@@ -1484,7 +1458,7 @@ class PlannerAgentBase(CaptureAgent):
         return dist
 
     def bfs(self, start, targets, blocked=frozenset(), allowed=None):
-        """First move of a shortest path to any target avoiding `blocked`; (None, INF) if unreachable."""
+
         targets = set(targets)
         if not targets:
             return None, INF
@@ -1526,8 +1500,6 @@ class PlannerAgentBase(CaptureAgent):
             return abs(min(self.dist(pos, t) for t in threats) - target)
         return min(game_state.get_legal_actions(self.index), key=score)
 
-
-# Chooses which food to take and when to bank, using the planner above.
 class AttackPlanner:
     MAX_FOOD_TARGETS = 6
     HUNT_RANGE = 10
@@ -1546,7 +1518,7 @@ class AttackPlanner:
         self.committed = None
 
     def solve(self, game_state, quota_limit):
-        """Plan and return (target cell, use_danger_free_paths) for the next step, or (None, False)."""
+
         a = self.agent
         me = game_state.get_agent_state(a.index)
         my_pos = a.cell(me.get_position())
@@ -1633,7 +1605,7 @@ class AttackPlanner:
         return targets[dest], powered
 
     def bank_now(self, my_pos, carrying, ghosts, foods, safe_from_me, safe, free):
-        """Compare expected banked food of going home now vs eating one more."""
+
         if carrying == 0 or not ghosts:
             return False
         a = self.agent
@@ -1654,7 +1626,7 @@ class AttackPlanner:
         return bank >= best_more
 
     def ground(self, targets, safe, free, carrying, quota, hunting):
-        """Initial state and grounded actions of the PDDL problem."""
+
         counts = list(range(carrying, max(quota, carrying) + 1))
         init = {('at', 'me'), ('carrying', carrying)}
         init |= {('food', t) for t in targets if t[0] == 'f'}
@@ -1705,7 +1677,7 @@ class AttackPlanner:
         return init, actions
 
     def export_pddl(self, targets, init, goal, safe, free, carrying, quota):
-        """Write the problem as PDDL when PACMAN_PDDL_DIR is set (debugging only)."""
+
         folder = os.environ.get('PACMAN_PDDL_DIR')
         if not folder:
             return
@@ -1734,7 +1706,6 @@ class AttackPlanner:
         with open(os.path.join(folder, f'problem_agent{self.agent.index}.pddl'), 'w') as f:
             f.write('\n'.join(lines) + '\n')
 
-
 class PlannerAttacker(PlannerAgentBase):
     QUOTA = 12
     HELP_CARRY = 2
@@ -1753,7 +1724,7 @@ class PlannerAttacker(PlannerAgentBase):
         return self.attack(game_state, self.QUOTA)
 
     def attack(self, game_state, quota):
-        """Run the strategic planner and execute the first step of its plan."""
+
         me = game_state.get_agent_state(self.index)
         my_pos = self.cell(me.get_position())
         enemies = self.enemy_states(game_state)
@@ -1843,7 +1814,6 @@ class PlannerAttacker(PlannerAgentBase):
                 return action
         return self.flee(game_state, active)
 
-
 class PlannerDefender(PlannerAttacker):
     SCARED_ATTACK = 10
     RAID = {'attack':   dict(safe=4, back=3, quota=6),
@@ -1855,7 +1825,7 @@ class PlannerDefender(PlannerAttacker):
     quiet_since = {}
 
     def siege(self, game_state, enemies):
-        """Both agents attack when we are behind and the enemy only defends."""
+
         key, tl = tuple(self.team), game_state.data.timeleft
         if key not in self.quiet_since or self.quiet_since[key] < tl:
             self.quiet_since[key] = tl
@@ -1879,7 +1849,7 @@ class PlannerDefender(PlannerAttacker):
         invaders = [p for p, e in enemies if e.is_pacman]
         if me.scared_timer > self.SCARED_ATTACK:
             return self.attack(game_state, self.RAID['attack']['quota'])
-        if invaders and all(e.is_pacman for _, e in enemies) and len(self.get_food(game_state).as_list()) > 40:
+        if invaders and all(e.is_pacman for _, e in enemies) and len(self.get_food(game_state).as_list()) > OPEN_RACE_FOOD:
             return self.attack(game_state, self.OPEN_RACE)
         if self.siege(game_state, enemies):
             return self.attack(game_state, self.SIEGE_QUOTA)
@@ -1890,9 +1860,8 @@ class PlannerDefender(PlannerAttacker):
             return self.attack(game_state, raid['quota'])
         return self.defend(game_state)
 
-
 class FlexAgent(PlannerDefender):
-    """Agent that picks attacker/defender role every turn."""
+
     SWAP_GAIN = 3
     roles = {}
 
@@ -1938,9 +1907,8 @@ class FlexAgent(PlannerDefender):
             return PlannerDefender.choose_action(self, game_state)
         return PlannerAttacker.choose_action(self, game_state)
 
-
 class RoleAttacker(FlexAgent):
-    """Fixed attacker: plans food trips with A* and uses their capsule."""
+
     def blitz(self, game_state):
         phase = super().blitz(game_state)
         if not self.roles_on(game_state):
@@ -1955,9 +1923,8 @@ class RoleAttacker(FlexAgent):
             return self.defend(game_state, lock=True)
         return self.attack(game_state, self.QUOTA)
 
-
 class RoleGuard(FlexAgent):
-    """Fixed guard: stops invaders from bringing food home or eating our capsule."""
+
     SNIPE_MAX = 14
     SNIPE_LEAD = 0
 
@@ -2035,15 +2002,13 @@ class RoleGuard(FlexAgent):
                     return action
         return self.defend(game_state)
 
-
 def capsule_race(agent, game_state):
-    """CAPSULE RACE only on small maps with exactly one capsule per side."""
+
     return (not agent.big_map and len(agent.get_capsules(game_state)) == 1
             and len(agent.get_capsules_you_are_defending(game_state)) == 1)
 
-
 class CapsuleRusher(RoleAttacker):
-    """Attacker that rushes the enemy capsule first."""
+
     def register_initial_state(self, game_state):
         super().register_initial_state(game_state)
         self.race = capsule_race(self, game_state)
@@ -2082,9 +2047,8 @@ class CapsuleRusher(RoleAttacker):
 
     RUSH_CARRY = 3
 
-
 class CapsuleKeeper(RoleGuard):
-    """Defender that parks next to our capsule."""
+
     CAP_GUARD = 99
     SNIPE_LEAD = -99
 
@@ -2147,9 +2111,8 @@ class CapsuleKeeper(RoleGuard):
             return action
         return self.defend(game_state)
 
-
 class _AdaptiveMixin:
-    """Observe the enemy for a while and switch plan according to how it plays."""
+
     OBS = 50
     FIRST = 70
     HOLD = 150
@@ -2196,10 +2159,8 @@ class _AdaptiveMixin:
         self._gs = game_state
         return super().get_action(game_state)
 
-
 class AdaptiveRusher(_AdaptiveMixin, CapsuleRusher):
     RUSH = False
-
 
 class AdaptiveKeeper(_AdaptiveMixin, CapsuleKeeper):
     @property
@@ -2218,12 +2179,9 @@ class AdaptiveKeeper(_AdaptiveMixin, CapsuleKeeper):
     def SNIPE_LEAD(self, v):
         pass
 
-
-# Guess what each invader is going for (food, capsule or home) and intercept it.
 INTENT_LOOK = 3
 ADAPT_RELEASE = 0.8
 INTENT_STATE = {}
-
 
 def _intent_hist(agent, game_state):
     key = id(agent.team_key)
@@ -2243,9 +2201,8 @@ def _intent_hist(agent, game_state):
             h.append((agent.cell(pos), e.num_carrying))
     return st['hist']
 
-
 def _intent_of(agent, game_state, o, hist):
-    """'return_empty' / 'return_food' / 'capsule' / 'points' for an invader, or None if unknown."""
+
     h = hist.get(o)
     if not h:
         return None
@@ -2268,16 +2225,13 @@ def _intent_of(agent, game_state, o, hist):
             return 'return_food' if carry > 0 else 'return_empty'
     return 'points'
 
-
 def _intercept_cells(agent, my_pos, inv, cap):
-    """Cells on a shortest path invader -> capsule that this ghost reaches strictly first."""
+
     d = agent.dist(inv, cap)
     return [c for c in agent.own_depth
             if agent.dist(inv, c) + agent.dist(c, cap) == d and agent.dist(my_pos, c) < agent.dist(inv, c)]
 
-
 _orig_defend = PlannerDefender.defend
-
 
 def _intent_defend(self, game_state, lock=False):
     try:
@@ -2287,7 +2241,6 @@ def _intent_defend(self, game_state, lock=False):
     except Exception:
         traceback.print_exc()
     return _orig_defend(self, game_state, lock)
-
 
 def _intent_action(self, game_state):
     me = game_state.get_agent_state(self.index)
@@ -2338,15 +2291,11 @@ def _intent_action(self, game_state):
         return self.contain(game_state, my_pos, inv, mate)
     return None
 
-
 PlannerDefender.defend = _intent_defend
 
-
-# Go home earlier when carrying a lot and a ghost is close.
 BANK_CARRY = 5
 BANK_GHOST = 3
 _orig_attack = PlannerAttacker.attack
-
 
 def _bank_attack(self, game_state, quota):
     try:
@@ -2363,16 +2312,11 @@ def _bank_attack(self, game_state, quota):
         traceback.print_exc()
     return _orig_attack(self, game_state, quota)
 
-
 PlannerAttacker.attack = _bank_attack
-
 
 AttackPlanner.REMOTE_MIN = 1
 
-
-# Safety layer: never crash and always return a legal action in time.
 import traceback as _traceback_module
-
 
 class _QuietTraceback(object):
     errors = 0
@@ -2385,9 +2329,7 @@ class _QuietTraceback(object):
     def __getattr__(self, name):
         return getattr(_traceback_module, name)
 
-
 traceback = _QuietTraceback()
-
 
 class _SafeHomeDist(dict):
     def __init__(self, agent, data):
@@ -2402,24 +2344,19 @@ class _SafeHomeDist(dict):
         self[cell] = value
         return value
 
-
 _robust_register = PlannerAgentBase.register_initial_state
-
 
 def _robust_register_initial_state(self, game_state):
     _robust_register(self, game_state)
     if isinstance(getattr(self, 'home_dist', None), dict) and not isinstance(self.home_dist, _SafeHomeDist):
         self.home_dist = _SafeHomeDist(self, self.home_dist)
 
-
 PlannerAgentBase.register_initial_state = _robust_register_initial_state
-
 
 def _legal_fallback(agent, game_state):
     legal = game_state.get_legal_actions(agent.index)
     moves = [a for a in legal if a != Directions.STOP]
     return random.choice(moves) if moves else (legal[0] if legal else Directions.STOP)
-
 
 def _safe_action(agent, inner):
     def get_action(game_state):
@@ -2438,13 +2375,462 @@ def _safe_action(agent, inner):
         return action
     return get_action
 
-
 _robust_create_team = create_team
-
 
 def create_team(first_index, second_index, is_red, first=None, second=None, num_training=0, plan=None):
     team = _robust_create_team(first_index, second_index, is_red, first=first, second=second,
                                num_training=num_training, plan=plan)
     for a in team:
         a.get_action = _safe_action(a, a.get_action)
+    return team
+
+JAIL_WINDOW = 30
+JAIL_CELLS = 3
+JAIL_GHOST = 3
+JAIL_COMMIT = 6
+
+def _jail_step(agent, game_state):
+    me = game_state.get_agent_state(agent.index)
+    pos = me.get_position()
+    if pos is None:
+        return None
+    my_pos = (int(pos[0]), int(pos[1]))
+    hist = getattr(agent, 'jail_hist', None)
+    if hist is None:
+        hist = agent.jail_hist = deque(maxlen=JAIL_WINDOW)
+        agent.jail_commit = 0
+    food_left = len(agent.get_food(game_state).as_list())
+    if game_state.data.timeleft > 1196 or not me.is_pacman:
+        hist.clear()
+        agent.jail_commit = 0
+        return None
+    hist.append((my_pos, food_left, me.num_carrying))
+    if agent.jail_commit > 0:
+        agent.jail_commit -= 1
+    else:
+        if len(hist) < JAIL_WINDOW:
+            return None
+        if len({c for c, _, _ in hist}) > JAIL_CELLS or hist[0][1] != food_left:
+            return None
+        ghosts = []
+        for o in agent.get_opponents(game_state):
+            st = game_state.get_agent_state(o)
+            p = st.get_position()
+            if p is not None and not st.is_pacman and st.scared_timer <= 2:
+                ghosts.append((int(p[0]), int(p[1])))
+        if not ghosts or min(agent.dist(my_pos, g) for g in ghosts) > JAIL_GHOST:
+            return None
+        agent.jail_commit = JAIL_COMMIT
+        agent.jail_breaks = getattr(agent, 'jail_breaks', 0) + 1
+        hist.clear()
+    action, _ = agent.bfs(my_pos, agent.home_border)
+    if action is None or action == Directions.STOP or action not in game_state.get_legal_actions(agent.index):
+        return None
+    return action
+
+def _jail_wrap(agent, inner):
+    def get_action(game_state):
+        action = inner(game_state)
+        try:
+            a = _jail_step(agent, game_state)
+            if a is not None:
+                return a
+        except Exception:
+            traceback.print_exc()
+        return action
+    return get_action
+
+_v2_create_team = create_team
+
+def create_team(first_index, second_index, is_red, first=None, second=None, num_training=0, plan=None):
+    team = _v2_create_team(first_index, second_index, is_red, first=first, second=second,
+                           num_training=num_training, plan=plan)
+    for a in team:
+        a.get_action = _jail_wrap(a, a.get_action)
+    return team
+
+SCARE_PHASE2 = 8
+SCARE_EAT_DIST = 4
+SCARE_MARGIN = 2
+SCARE_CHASE_ONLY = True
+
+def _scare_plan(self, game_state, action):
+    me = game_state.get_agent_state(self.index)
+    if not me.is_pacman:
+        return action
+    ghosts = [(p, e) for p, e in self.enemy_states(game_state) if not e.is_pacman]
+    if not ghosts or any(e.scared_timer <= 0 for _, e in ghosts):
+        return action
+    scare = min(e.scared_timer for _, e in ghosts)
+    my_pos = self.cell(me.get_position())
+    home = self.distance_home(my_pos)
+    food = self.get_food(game_state).as_list()
+    border = set(self.home_border)
+    if scare > SCARE_PHASE2:
+        feasible = [f for f in food if self.dist(my_pos, f) + self.distance_home(f) + SCARE_MARGIN <= scare]
+        if feasible:
+            target = min(feasible, key=lambda f: self.dist(my_pos, f) - 0.5 * self.distance_home(f))
+            return self.power_step(game_state, my_pos, {target}, set()) or action
+        if me.num_carrying > 0:
+            return self.power_step(game_state, my_pos, border, set()) or action
+        return action
+
+    last = getattr(self, 'scare_last_d', {})
+    now = {p: self.dist(my_pos, p) for p, e in ghosts}
+    prev_min = min(last.values()) if last else None
+    self.scare_last_d = now
+    chasing = prev_min is not None and min(now.values()) < prev_min
+    prey = [(self.dist(my_pos, p), p) for p, e in ghosts
+            if self.dist(my_pos, p) <= SCARE_EAT_DIST and self.dist(my_pos, p) + 1 < e.scared_timer
+            and (chasing or not SCARE_CHASE_ONLY)]
+    if prey:
+        self.scare_kills = getattr(self, 'scare_kills', 0) + 1
+        return self.power_step(game_state, my_pos, {min(prey)[1]}, set()) or action
+    shallow = [f for f in food if self.dist(my_pos, f) + self.distance_home(f) <= min(scare, home + 4)]
+    if shallow:
+        target = min(shallow, key=lambda f: (self.distance_home(f), self.dist(my_pos, f)))
+        return self.power_step(game_state, my_pos, {target}, set()) or action
+    if me.num_carrying > 0:
+        return self.power_step(game_state, my_pos, border, set()) or action
+    return action
+
+_scare_prev_power = PlannerAgentBase.power_filter
+
+def _scare_power_filter(self, game_state, action):
+    try:
+        if not self.big_map:
+            return _scare_plan(self, game_state, action)
+    except Exception:
+        traceback.print_exc()
+    return _scare_prev_power(self, game_state, action)
+
+PlannerAgentBase.power_filter = _scare_power_filter
+
+BLOCK_EXIT_SLACK = 4
+BLOCK_MAX_CANDS = 80
+BLOCK_SNACK_RANGE = 3
+BLOCK_SNACK_MARGIN = 3
+BLOCK_TIME = 0.25
+
+_block_prev_defend = PlannerDefender.defend
+
+def _block_route_cells(self, inv):
+
+    d_exit = {b: self.dist(inv, b) for b in self.home_border}
+    best = min(d_exit.values())
+    exits = [b for b, d in d_exit.items() if d <= best + BLOCK_EXIT_SLACK]
+    if CAP_ROUTE:
+
+        for cp in self.get_capsules_you_are_defending(self.cur_state):
+            d_exit[cp] = self.dist(inv, cp)
+            exits.append(cp)
+    cells = set(exits)
+    for c in self.own_depth:
+        dc = self.dist(inv, c)
+        for b in exits:
+            if dc + self.dist(c, b) == d_exit[b]:
+                cells.add(c)
+                break
+    return cells, best
+
+def _block_snack(self, game_state, my_pos, inv, esc_time):
+
+    ghosts = [p for p, e in self.enemy_states(game_state) if not e.is_pacman and e.scared_timer <= 2]
+    best = None
+    for f in self.get_food(game_state).as_list():
+        d = self.dist(my_pos, f)
+        if d > BLOCK_SNACK_RANGE or 2 * d + BLOCK_SNACK_MARGIN > esc_time:
+            continue
+        if any(self.dist(g, f) <= d + 2 for g in ghosts):
+            continue
+        if best is None or d < best[0]:
+            best = (d, f)
+    if best is None:
+        return None
+    action, _ = self.bfs(my_pos, [best[1]])
+    if action is not None and self.legal(game_state, action) and action != Directions.STOP:
+        self.block_snacks = getattr(self, 'block_snacks', 0) + 1
+        return action
+    return None
+
+def _block_action(self, game_state):
+    me = game_state.get_agent_state(self.index)
+    if me.is_pacman or me.scared_timer > 0:
+        return None
+    t0 = time.perf_counter()
+    my_pos = self.cell(me.get_position())
+    invaders = [(p, e) for p, e in self.enemy_states(game_state) if e.is_pacman]
+    if not invaders:
+        return None
+    hist = _intent_hist(self, game_state)
+    for o in self.get_opponents(game_state):
+        e = game_state.get_agent_state(o)
+        if e.is_pacman and e.get_position() is not None and _intent_of(self, game_state, o, hist) == 'capsule':
+            return None
+
+    inv_cells = {p for p, _ in invaders}
+    for a in game_state.get_legal_actions(self.index):
+        dx, dy = Actions.direction_to_vector(a)
+        c = (int(my_pos[0] + dx), int(my_pos[1] + dy))
+        if c in inv_cells and self.on_my_side(c):
+            return a
+    inv, inv_e = max(invaders, key=lambda t: (t[1].num_carrying, -self.dist(my_pos, t[0])))
+    mate = self.mate_chaser(game_state)
+    others = [mate] if mate is not None else []
+    self.cur_state = game_state
+    sealed_now = self.invader_region(inv, [my_pos] + others) < 500
+    route, esc_time = _block_route_cells(self, inv)
+    if sealed_now:
+
+        self.block_holds = getattr(self, 'block_holds', 0) + 1
+        a = _block_snack(self, game_state, my_pos, inv, esc_time)
+        if a is not None:
+            return a
+        return self.contain(game_state, my_pos, inv, mate)
+    cands = [c for c in route if self.dist(my_pos, c) < self.dist(inv, c)]
+    cands.sort(key=lambda c: self.dist(my_pos, c))
+    best, best_k = None, None
+    for c in cands[:BLOCK_MAX_CANDS]:
+        if time.perf_counter() - t0 > BLOCK_TIME:
+            break
+        k = (self.invader_region(inv, [c] + others), self.dist(my_pos, c))
+        if best_k is None or k < best_k:
+            best, best_k = c, k
+    if best is None:
+
+        self.block_contain = getattr(self, 'block_contain', 0) + 1
+        return self.contain(game_state, my_pos, inv, mate)
+    self.block_moves = getattr(self, 'block_moves', 0) + 1
+    if best == my_pos:
+        return Directions.STOP
+    action, _ = self.bfs(my_pos, [best], allowed=self.on_my_side)
+    return action
+
+def _block_defend(self, game_state, lock=False):
+    try:
+        action = _block_action(self, game_state)
+        if action is not None and self.legal(game_state, action):
+            return action
+    except Exception:
+        traceback.print_exc()
+    return _block_prev_defend(self, game_state, lock)
+
+PlannerDefender.defend = _block_defend
+
+def _nostop_choice(agent, game_state):
+    legal = [a for a in game_state.get_legal_actions(agent.index) if a != Directions.STOP]
+    if not legal:
+        return Directions.STOP
+    me = game_state.get_agent_state(agent.index)
+    my_pos = agent.cell(me.get_position())
+    nxt = {}
+    for a in legal:
+        dx, dy = Actions.direction_to_vector(a)
+        nxt[a] = (int(my_pos[0] + dx), int(my_pos[1] + dy))
+    enemies = agent.enemy_states(game_state)
+    if me.is_pacman:
+        active = [p for p, e in enemies if not e.is_pacman and e.scared_timer <= 2]
+        def key(a):
+            c = nxt[a]
+            g = min((agent.dist(c, p) for p in active), default=99)
+            return (min(g, 4), -agent.distance_home(c))
+        return max(legal, key=key)
+    home = [a for a in legal if agent.on_my_side(nxt[a])] or legal
+    invaders = [p for p, e in enemies if e.is_pacman]
+    if invaders and me.scared_timer == 0:
+        agent.cur_state = game_state
+        mate = agent.mate_chaser(game_state)
+        others = [mate] if mate is not None else []
+        inv = min(invaders, key=lambda p: agent.dist(my_pos, p))
+        return min(home, key=lambda a: (agent.invader_region(inv, [nxt[a]] + others), agent.dist(nxt[a], inv)))
+    if invaders:
+        return max(home, key=lambda a: min(agent.dist(nxt[a], p) for p in invaders))
+    ref = min((p for p, _ in enemies), key=lambda p: agent.dist(my_pos, p), default=None)
+    if ref is None:
+        return home[0]
+    crossing = min(agent.home_border, key=lambda b: agent.dist(ref, b))
+    return min(home, key=lambda a: (agent.dist(nxt[a], crossing), agent.dist(nxt[a], ref)))
+
+def _nostop_wrap(agent, inner):
+    def get_action(game_state):
+        action = inner(game_state)
+        if action == Directions.STOP:
+            try:
+                alt = _nostop_choice(agent, game_state)
+                if alt != Directions.STOP and alt in game_state.get_legal_actions(agent.index):
+                    agent.nostop_fixes = getattr(agent, 'nostop_fixes', 0) + 1
+                    return alt
+            except Exception:
+                traceback.print_exc()
+                for a in game_state.get_legal_actions(agent.index):
+                    if a != Directions.STOP:
+                        return a
+        return action
+    return get_action
+
+_nostop_create_team = create_team
+
+def create_team(first_index, second_index, is_red, first=None, second=None, num_training=0, plan=None):
+    team = _nostop_create_team(first_index, second_index, is_red, first=first, second=second,
+                               num_training=num_training, plan=plan)
+    for a in team:
+        a.get_action = _nostop_wrap(a, a.get_action)
+    return team
+
+RACE_ALL = 0
+RACE_KILL_DIST = 2
+DEF_BOTH = 0
+
+def _all_invading(agent, game_state):
+    opp = [game_state.get_agent_state(o) for o in agent.get_opponents(game_state)]
+    return opp and all(e.is_pacman for e in opp)
+
+_two_prev_guard = RoleGuard.choose_action
+_two_prev_att = RoleAttacker.choose_action
+
+SCARED_LOOT = 1
+SCARED_LOOT_MARGIN = 4
+SCARED_GHOST_RULE = 1
+
+def _two_guard(self, game_state):
+    try:
+
+        if SCARED_LOOT and self.roles_on(game_state):
+            me = game_state.get_agent_state(self.index)
+            if me.is_pacman and me.scared_timer > 0:
+                my_pos = self.cell(me.get_position())
+                if me.scared_timer > self.distance_home(my_pos) + SCARED_LOOT_MARGIN:
+                    self.scared_loot = getattr(self, 'scared_loot', 0) + 1
+                    return self.attack(game_state, self.QUOTA)
+            elif SCARED_GHOST_RULE and not me.is_pacman and me.scared_timer > 0:
+
+                my_pos = self.cell(me.get_position())
+                food = self.get_food(game_state).as_list()
+                trip = min((self.dist(my_pos, f) + self.distance_home(f) for f in food), default=INF)
+                if me.scared_timer <= trip + SCARED_LOOT_MARGIN:
+                    self.scared_hold = getattr(self, 'scared_hold', 0) + 1
+                    return self.defend(game_state)
+        if RACE_ALL and self.roles_on(game_state) and _all_invading(self, game_state):
+            me = game_state.get_agent_state(self.index)
+            my_pos = self.cell(me.get_position())
+            inv = [p for p, e in self.enemy_states(game_state) if e.is_pacman]
+            close = me.scared_timer == 0 and not me.is_pacman and \
+                any(self.dist(my_pos, p) <= RACE_KILL_DIST for p in inv)
+            if not close:
+                self.race_moves = getattr(self, 'race_moves', 0) + 1
+                return self.attack(game_state, self.QUOTA)
+    except Exception:
+        traceback.print_exc()
+    return _two_prev_guard(self, game_state)
+
+DEF_CARRY = 2
+DEF_MIN_CARRY_INV = 0
+DEF_SCARED = 0
+
+HUNT_LOADED = 12
+HUNT_HOME = 3
+HUNT_CARRY = 2
+
+def _hunt_loaded(self, game_state):
+
+    me = game_state.get_agent_state(self.index)
+    if me.scared_timer > 0 or me.num_carrying > HUNT_CARRY:
+        return None
+    my_pos = self.cell(me.get_position())
+    loaded = [(p, e) for p, e in self.enemy_states(game_state) if e.is_pacman and e.num_carrying >= HUNT_LOADED]
+    if not loaded:
+        return None
+    if me.is_pacman:
+        if self.distance_home(my_pos) > HUNT_HOME:
+            return None
+    inv, _ = max(loaded, key=lambda t: t[1].num_carrying)
+    route, _ = _block_route_cells(self, inv) if hasattr(self, 'cur_state') else (set(), 0)
+    home_pos = my_pos if not me.is_pacman else min(self.home_border, key=lambda b: self.dist(my_pos, b))
+    lead = self.dist(my_pos, home_pos)
+    if not any(lead + self.dist(home_pos, c) < self.dist(inv, c) for c in route):
+        return None
+    self.hunts = getattr(self, 'hunts', 0) + 1
+    if me.is_pacman:
+        action, _ = self.bfs(my_pos, [home_pos])
+        return action if self.legal(game_state, action) and action != Directions.STOP else None
+    return self.defend(game_state)
+
+def _two_att(self, game_state):
+    try:
+        if HUNT_LOADED and self.roles_on(game_state):
+            self.cur_state = game_state
+            a = _hunt_loaded(self, game_state)
+            if a is not None:
+                return a
+        if DEF_BOTH and (DEF_BOTH >= 2 or self.roles_on(game_state)) and _all_invading(self, game_state):
+            me = game_state.get_agent_state(self.index)
+            inv_carry = sum(e.num_carrying for _, e in self.enemy_states(game_state) if e.is_pacman)
+            mate_scared = any(game_state.get_agent_state(i).scared_timer > 0 for i in self.team)
+            if me.scared_timer == 0 and (DEF_SCARED or not mate_scared) and inv_carry >= DEF_MIN_CARRY_INV:
+                if not me.is_pacman and me.num_carrying == 0:
+                    self.def_both = getattr(self, 'def_both', 0) + 1
+                    return self.defend(game_state)
+                if DEF_BOTH >= 2 and me.is_pacman and me.num_carrying <= DEF_CARRY:
+                    my_pos = self.cell(me.get_position())
+                    active = [p for p, e in self.enemy_states(game_state) if not e.is_pacman and e.scared_timer <= 2]
+                    action, _ = self.bfs(my_pos, self.home_border, self.danger_zone(active, my_pos))
+                    if action is not None and self.legal(game_state, action) and action != Directions.STOP:
+                        self.def_return = getattr(self, 'def_return', 0) + 1
+                        return action
+    except Exception:
+        traceback.print_exc()
+    return _two_prev_att(self, game_state)
+
+RoleGuard.choose_action = _two_guard
+RoleAttacker.choose_action = _two_att
+
+RESET = 1
+RESET_MARGIN = 0
+RESET_MIN_SCARE = 6
+
+def _reset_action(agent, game_state):
+    me = game_state.get_agent_state(agent.index)
+    if me.is_pacman or me.scared_timer < RESET_MIN_SCARE:
+        return None
+    my_pos = agent.cell(me.get_position())
+    invaders = [p for p, e in agent.enemy_states(game_state) if e.is_pacman]
+    if not invaders:
+        return None
+    start = agent.cell(game_state.get_initial_agent_position(agent.index))
+    best = None
+    for p in invaders:
+        d = agent.dist(my_pos, p)
+        if RESET < 2 and d > 1:
+            continue
+        back = agent.dist(start, p)
+        if d + back + RESET_MARGIN < me.scared_timer and (best is None or d < best[0]):
+            best = (d, p)
+    if best is None:
+        return None
+    action, _ = agent.bfs(my_pos, [best[1]], allowed=agent.on_my_side)
+    if action is None or action == Directions.STOP or action not in game_state.get_legal_actions(agent.index):
+        return None
+    agent.resets = getattr(agent, 'resets', 0) + 1
+    return action
+
+def _reset_wrap(agent, inner):
+    def get_action(game_state):
+        action = inner(game_state)
+        if RESET:
+            try:
+                a = _reset_action(agent, game_state)
+                if a is not None:
+                    return a
+            except Exception:
+                traceback.print_exc()
+        return action
+    return get_action
+
+_reset_create_team = create_team
+
+def create_team(first_index, second_index, is_red, first=None, second=None, num_training=0, plan=None):
+    team = _reset_create_team(first_index, second_index, is_red, first=first, second=second,
+                              num_training=num_training, plan=plan)
+    for a in team:
+        a.get_action = _reset_wrap(a, a.get_action)
     return team
